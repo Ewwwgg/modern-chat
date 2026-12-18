@@ -75,7 +75,7 @@ export const deleteRoom = mutation({
       .collect();
 
     for (const message of messages) {
-      // Видаляємо пов'язаний файл із Convex Storage (якщо він є)
+      // Видаляємо пов'язані файли із Convex Storage (зображення та аудіо)
       if (message.storageId) {
         try {
           await ctx.storage.delete(message.storageId);
@@ -83,6 +83,31 @@ export const deleteRoom = mutation({
           console.error("Не вдалося видалити файл із сховища", error);
         }
       }
+      if (message.audioStorageId) {
+        try {
+          await ctx.storage.delete(message.audioStorageId);
+        } catch (error) {
+          console.error("Не вдалося видалити аудіофайл із сховища", error);
+        }
+      }
+      if (message.videoStorageId) {
+        try {
+          await ctx.storage.delete(message.videoStorageId);
+        } catch (error) {
+          console.error("Не вдалося видалити відеофайл із сховища", error);
+        }
+      }
+
+      // Видаляємо реакції, пов'язані з повідомленням
+      const reactions = await ctx.db
+        .query("messageReactions")
+        .withIndex("by_message", (q) => q.eq("messageId", message._id))
+        .collect();
+
+      for (const reaction of reactions) {
+        await ctx.db.delete(reaction._id);
+      }
+
       await ctx.db.delete(message._id);
     }
 

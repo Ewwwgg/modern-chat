@@ -19,6 +19,11 @@ export default defineSchema({
     phone: v.optional(v.string()),
     phoneVerificationTime: v.optional(v.number()),
     isAnonymous: v.optional(v.boolean()),
+
+    // Кастомізація профілю
+    username: v.optional(v.string()), // Унікальний нікнейм користувача (@username)
+    bio: v.optional(v.string()), // Статус або короткий опис профілю
+    avatarStorageId: v.optional(v.id("_storage")), // ID файлу аватарки в Convex Storage
   })
     .index("email", ["email"])
     .index("phone", ["phone"]),
@@ -42,7 +47,33 @@ export default defineSchema({
     imageUrl: v.optional(v.string()), // Публічне посилання на зображення
     storageId: v.optional(v.id("_storage")), // ID файлу в Convex Storage
     isEdited: v.optional(v.boolean()), // Прапорець редагування
+
+    // Дані цитованого повідомлення (відповідь / reply)
+    replyToId: v.optional(v.id("messages")), // ID повідомлення, на яке відповідають
+    replyToSender: v.optional(v.string()), // Ім'я автора оригінального повідомлення
+    replyToText: v.optional(v.string()), // Текст або позначка "[Фото]" оригіналу
+
+    // Голосові повідомлення
+    audioUrl: v.optional(v.string()), // Публічне посилання на аудіофайл
+    audioStorageId: v.optional(v.id("_storage")), // ID аудіофайлу в Convex Storage
+    audioDuration: v.optional(v.number()), // Тривалість запису в секундах
+
+    // Відеокружечки (Video Notes)
+    videoUrl: v.optional(v.string()), // Публічне посилання на відеофайл
+    videoStorageId: v.optional(v.id("_storage")), // ID відеофайлу в Convex Storage
+    videoDuration: v.optional(v.number()), // Тривалість відео в секундах
+    isVideoNote: v.optional(v.boolean()), // Прапорець "кружечок"
   }).index("by_chat_room", ["chatRoomId"]),
+
+  // Реакції емодзі на повідомлення
+  messageReactions: defineTable({
+    messageId: v.id("messages"),
+    userId: v.id("users"),
+    emoji: v.string(), // наприклад "👍", "❤️", "🔥"
+    createdAt: v.number(),
+  })
+    .index("by_message", ["messageId"])
+    .index("by_message_and_user", ["messageId", "userId"]),
 
   // Індикатори набору тексту ("Користувач друкує...")
   typingIndicators: defineTable({

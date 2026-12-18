@@ -14,36 +14,63 @@ import {
 } from "react-native";
 import { useState, useRef, useEffect } from "react";
 import { useLocalSearchParams, useRouter, Stack } from "expo-router";
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { Doc, Id } from "@/convex/_generated/dataModel";
+import { Id } from "@/convex/_generated/dataModel";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS } from "@/constants/theme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { fetch } from "expo/fetch";
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from "expo-audio";
 import { ImageViewerModal } from "@/components/ImageViewerModal";
 import { TypingDots } from "@/components/TypingDots";
+import {
+  SwipeableMessageItem,
+  type MessageItemData,
+} from "@/components/SwipeableMessageItem";
+import { ReplyPreviewBar, type ReplyTarget } from "@/components/ReplyPreviewBar";
+import { ReactionPickerModal } from "@/components/ReactionPickerModal";
+import { VideoNoteRecorder } from "@/components/VideoNoteRecorder";
 
 const TYPING_TIMEOUT_MS = 3000;
 const TYPING_THROTTLE_MS = 1500;
+// Кількість повідомлень в одній порції пагінації
+const MESSAGES_PAGE_SIZE = 25;
 
 export default function ChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const flatListRef = useRef<FlatList>(null);
 
   const roomId = id as Id<"chatRooms">;
   const room = useQuery(api.rooms.getRoom, { roomId });
-  const messages = useQuery(api.messages.listMessages, { chatRoomId: roomId });
+  // Курсорна пагінація: найновіші повідомлення завантажуються першими (order desc)
+  const {
+    results: messages,
+    status,
+    loadMore,
+  } = usePaginatedQuery(
+    api.messages.getPaginatedMessages,
+    { chatRoomId: roomId },
+    { initialNumItems: MESSAGES_PAGE_SIZE }
+  );
   const currentUser = useQuery(api.users.currentUser);
   const sendMessage = useMutation(api.messages.sendMessage);
   const editMessage = useMutation(api.messages.editMessage);
   const deleteMessage = useMutation(api.messages.deleteMessage);
   const generateUploadUrl = useMutation(api.messages.generateUploadUrl);
   const sendMediaMessage = useMutation(api.messages.sendMediaMessage);
+  const sendAudioMessage = useMutation(api.messages.sendAudioMessage);
+  const sendVideoNoteMessage = useMutation(api.messages.sendVideoNoteMessage);
+  const toggleReaction = useMutation(api.reactions.toggleReaction);
   const typingIndicators = useQuery(api.typing.getTypingUsers, {
     chatRoomId: roomId,
   });
@@ -55,17 +82,23 @@ export default function ChatScreen() {
   const [editingMessageId, setEditingMessageId] = useState<Id<"messages"> | null>(null);
   const [selectedImageUri, setSelectedImageUri] = useState<string | null>(null);
   const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
+  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
+  const [reactionTargetId, setReactionTargetId] =
+    useState<Id<"messages"> | null>(null);
+  const [isVideoRecorderVisible, setIsVideoRecorderVisible] = useState(false);
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
   const lastTypingSentRef = useRef(0);
 
-  // Автоматичне прокручування вниз при нових повідомленнях
-  useEffect(() => {
-    if (messages && messages.length > 0) {
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({ animated: true });
-      }, 100);
+  // Аудіорекордер для голосових повідомлень
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder);
+
+  // Довантаження старіших повідомлень при скролі вгору (інвертований список)
+  const handleLoadMore = () => {
+    if (status === "CanLoadMore") {
+      loadMore(MESSAGES_PAGE_SIZE);
     }
-  }, [messages?.length]);
+  };
 
   // Показуємо індикатор набору та автоматично приховуємо його через 3 с,
   // навіть якщо інші користувачі більше не надсилають нових запитів
@@ -109,6 +142,25 @@ export default function ChatScreen() {
   const cancelEditing = () => {
     setEditingMessageId(null);
     setInputText("");
+  };
+
+  // Початок відповіді на повідомлення (свайп або пункт меню «Відповісти»)
+  const handleStartReply = (message: MessageItemData) => {
+    setReplyTarget({
+      messageId: message._id,
+      senderName: message.senderName,
+      text:
+        message.content ||
+        (message.imageUrl
+          ? "📷 Фотографія"
+          : message.videoUrl
+          ? "🎬 Відеокружечок"
+          : message.audioUrl
+          ? "🎤 Голосове повідомлення"
+          : ""),
+    });
+    // Відповідь і редагування взаємовиключні
+    setEditingMessageId(null);
   };
 
   // Введення тексту з тротлінгом запитів (не частіше одного разу на 1.5 с)
@@ -176,6 +228,27 @@ export default function ChatScreen() {
     return storageId;
   };
 
+  // Завантаження аудіофайлу у Convex Storage
+  const uploadAudio = async (uri: string) => {
+    const uploadUrl = await generateUploadUrl();
+    const file = new File(uri);
+
+    const uploadResponse = await fetch(uploadUrl, {
+      method: "POST",
+      headers: { "Content-Type": file.type || "audio/m4a" },
+      body: file,
+    });
+
+    if (!uploadResponse.ok) {
+      throw new Error(`Upload failed with status ${uploadResponse.status}`);
+    }
+
+    const { storageId } = (await uploadResponse.json()) as {
+      storageId: Id<"_storage">;
+    };
+    return storageId;
+  };
+
   // Відправка нового повідомлення або збереження відредагованого
   const handleSend = async () => {
     const text = inputText.trim();
@@ -198,14 +271,26 @@ export default function ChatScreen() {
           chatRoomId: roomId,
           storageId,
           caption: text || undefined,
+          replyToId: replyTarget
+            ? (replyTarget.messageId as Id<"messages">)
+            : undefined,
+          replyToSender: replyTarget?.senderName,
+          replyToText: replyTarget?.text,
         });
         setSelectedImageUri(null);
+        setReplyTarget(null);
         setInputText("");
       } else {
         await sendMessage({
           chatRoomId: roomId,
           content: text,
+          replyToId: replyTarget
+            ? (replyTarget.messageId as Id<"messages">)
+            : undefined,
+          replyToSender: replyTarget?.senderName,
+          replyToText: replyTarget?.text,
         });
+        setReplyTarget(null);
         setInputText("");
       }
 
@@ -224,6 +309,142 @@ export default function ChatScreen() {
       );
     } finally {
       setIsSending(false);
+    }
+  };
+
+  // Старт запису голосового повідомлення
+  const startRecording = async () => {
+    if (isSending) return;
+
+    try {
+      const permission = await requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          "Дозвіл не надано",
+          "Для запису голосових повідомлень потрібен доступ до мікрофона."
+        );
+        return;
+      }
+
+      // Дозволяємо запис у аудіосесії (важливо для iOS)
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+    } catch (error) {
+      console.error("Error starting recording", error);
+      Alert.alert("Помилка", "Не вдалося розпочати запис аудіо.");
+    }
+  };
+
+  // Скасування запису без надсилання
+  const cancelRecording = async () => {
+    try {
+      await audioRecorder.stop();
+    } catch (error) {
+      console.error("Error cancelling recording", error);
+    } finally {
+      setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+    }
+  };
+
+  // Зупинка запису та надсилання голосового повідомлення
+  const stopAndSendRecording = async () => {
+    if (isSending) return;
+
+    try {
+      const durationSeconds = Math.round(
+        (recorderState.durationMillis || 0) / 1000
+      );
+
+      await audioRecorder.stop();
+      setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+      const uri = audioRecorder.uri;
+
+      if (!uri) {
+        Alert.alert("Помилка", "Не вдалося отримати аудіофайл.");
+        return;
+      }
+
+      if (durationSeconds < 1) {
+        Alert.alert(
+          "Занадто коротке",
+          "Голосове повідомлення занадто коротке."
+        );
+        return;
+      }
+
+      setIsSending(true);
+
+      // 1. Завантажуємо аудіо у Convex Storage
+      const audioStorageId = await uploadAudio(uri);
+
+      // 2. Зберігаємо повідомлення в базі
+      await sendAudioMessage({
+        chatRoomId: roomId,
+        audioStorageId,
+        audioDuration: durationSeconds,
+        replyToId: replyTarget
+          ? (replyTarget.messageId as Id<"messages">)
+          : undefined,
+        replyToSender: replyTarget?.senderName,
+        replyToText: replyTarget?.text,
+      });
+
+      setReplyTarget(null);
+      lastTypingSentRef.current = 0;
+      clearTyping({ chatRoomId: roomId }).catch(() => {});
+    } catch (error) {
+      console.error("Error sending voice message", error);
+      Alert.alert("Помилка", "Не вдалося надіслати голосове повідомлення.");
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  // Завантаження та надсилання відеокружечка у Convex Storage
+  const handleSendVideoNote = async (videoUri: string, duration: number) => {
+    const uploadUrl = await generateUploadUrl();
+    const file = new File(videoUri);
+
+    const uploadResponse = await fetch(uploadUrl, {
+      method: "POST",
+      headers: { "Content-Type": file.type || "video/mp4" },
+      body: file,
+    });
+
+    if (!uploadResponse.ok) {
+      throw new Error(`Upload failed with status ${uploadResponse.status}`);
+    }
+
+    const { storageId } = (await uploadResponse.json()) as {
+      storageId: Id<"_storage">;
+    };
+
+    await sendVideoNoteMessage({
+      chatRoomId: roomId,
+      videoStorageId: storageId,
+      videoDuration: duration,
+      replyToId: replyTarget
+        ? (replyTarget.messageId as Id<"messages">)
+        : undefined,
+      replyToSender: replyTarget?.senderName,
+      replyToText: replyTarget?.text,
+    });
+
+    setReplyTarget(null);
+  };
+
+  // Вибір емодзі у модальному вікні реакцій
+  const handleSelectReaction = async (emoji: string) => {
+    if (!reactionTargetId) return;
+    try {
+      await toggleReaction({ messageId: reactionTargetId, emoji });
+    } catch (error) {
+      console.error("Error toggling reaction", error);
+      Alert.alert("Помилка", "Не вдалося встановити реакцію");
     }
   };
 
@@ -253,29 +474,41 @@ export default function ChatScreen() {
     );
   };
 
-  // Меню дій над власним повідомленням (довге натискання)
-  const handleMessageLongPress = (message: Doc<"messages">) => {
+  // Меню дій над повідомленням (довге натискання): «Відповісти» доступне для всіх,
+  // «Редагувати» / «Видалити» — лише для власних повідомлень
+  const handleMessageLongPress = (message: MessageItemData) => {
     const isMe = currentUser && message.senderId === currentUser._id;
-    if (!isMe) return;
 
-    const actions: AlertButton[] = [];
+    const actions: AlertButton[] = [
+      {
+        text: "Відповісти",
+        onPress: () => handleStartReply(message),
+      },
+      {
+        text: "Реакція",
+        onPress: () => setReactionTargetId(message._id),
+      },
+    ];
 
-    if (message.content) {
+    if (isMe) {
+      if (message.content) {
+        actions.push({
+          text: "Редагувати",
+          onPress: () => {
+            setEditingMessageId(message._id);
+            setInputText(message.content ?? "");
+            setSelectedImageUri(null);
+            setReplyTarget(null);
+          },
+        });
+      }
+
       actions.push({
-        text: "Редагувати",
-        onPress: () => {
-          setEditingMessageId(message._id);
-          setInputText(message.content ?? "");
-          setSelectedImageUri(null);
-        },
+        text: "Видалити",
+        style: "destructive",
+        onPress: () => confirmDelete(message._id),
       });
     }
-
-    actions.push({
-      text: "Видалити",
-      style: "destructive",
-      onPress: () => confirmDelete(message._id),
-    });
 
     actions.push({ text: "Скасувати", style: "cancel" });
 
@@ -286,11 +519,13 @@ export default function ChatScreen() {
     ? inputText.trim().length > 0
     : inputText.trim().length > 0 || !!selectedImageUri;
 
-  const formatTime = (timestamp?: number) => {
-    if (!timestamp) return "";
-    const date = new Date(timestamp);
-    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  };
+  // Кнопка мікрофона показується, коли немає тексту, фото чи редагування
+  const showMicButton =
+    !editingMessageId && !inputText.trim() && !selectedImageUri;
+
+  const recordingSeconds = Math.floor(
+    (recorderState.durationMillis || 0) / 1000
+  );
 
   if (!room) {
     return (
@@ -324,23 +559,33 @@ export default function ChatScreen() {
         }}
       />
 
-      {/* Список повідомлень */}
-      {messages === undefined ? (
+      {/* Список повідомлень (інвертований: найновіші внизу біля поля вводу) */}
+      {status === "LoadingFirstPage" ? (
         <View className="flex-1 justify-center items-center">
           <ActivityIndicator size="large" color={COLORS.primary} />
         </View>
       ) : (
         <FlatList
-          ref={flatListRef}
           data={messages}
           keyExtractor={(item) => item._id}
+          inverted={true}
+          showsVerticalScrollIndicator={false}
           contentContainerStyle={{
             paddingHorizontal: 16,
             paddingVertical: 16,
             gap: 12,
           }}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.3}
+          ListFooterComponent={
+            status === "LoadingMore" ? (
+              <View className="py-4 items-center w-full">
+                <ActivityIndicator size="small" color={COLORS.primary} />
+              </View>
+            ) : undefined
+          }
           ListEmptyComponent={
-            <View className="flex-1 items-center justify-center py-20">
+            <View className="items-center justify-center py-20">
               <Ionicons
                 name="chatbubble-ellipses-outline"
                 size={40}
@@ -351,95 +596,29 @@ export default function ChatScreen() {
               </Text>
             </View>
           }
-          renderItem={({ item }) => {
-            const isMe = currentUser && item.senderId === currentUser._id;
-
-            return (
-              <View
-                className={`flex-row items-end gap-2 ${
-                  isMe ? "justify-end" : "justify-start"
-                }`}
-              >
-                {!isMe && (
-                  <View className="w-7 h-7 rounded-full bg-secondary border border-surfaceLight items-center justify-center mb-1">
-                    {item.senderPhoto ? (
-                      <Image
-                        source={{ uri: item.senderPhoto }}
-                        className="w-full h-full rounded-full"
-                      />
-                    ) : (
-                      <Text className="text-textMuted text-xs font-bold">
-                        {item.senderName[0]?.toUpperCase() ?? "U"}
-                      </Text>
-                    )}
-                  </View>
-                )}
-
-                <TouchableOpacity
-                  activeOpacity={0.85}
-                  onLongPress={
-                    isMe ? () => handleMessageLongPress(item) : undefined
-                  }
-                  delayLongPress={300}
-                  className={`max-w-[78%] px-4 py-2.5 rounded-2xl ${
-                    isMe
-                      ? "bg-primary rounded-br-none"
-                      : "bg-secondary border border-surfaceLight rounded-bl-none"
-                  }`}
-                >
-                  {!isMe && (
-                    <Text className="text-primary text-xs font-bold mb-1">
-                      {item.senderName}
-                    </Text>
-                  )}
-                  {item.imageUrl ? (
-                    <TouchableOpacity
-                      activeOpacity={0.9}
-                      onPress={() => setFullscreenImage(item.imageUrl ?? null)}
-                      onLongPress={
-                        isMe ? () => handleMessageLongPress(item) : undefined
-                      }
-                      delayLongPress={300}
-                    >
-                      <Image
-                        source={{ uri: item.imageUrl }}
-                        className="w-56 h-56 rounded-xl mb-1 bg-surface"
-                        resizeMode="cover"
-                      />
-                    </TouchableOpacity>
-                  ) : null}
-                  {item.content ? (
-                    <Text className="text-white text-base leading-5">
-                      {item.content}
-                    </Text>
-                  ) : null}
-                  <View className="flex-row items-center justify-end gap-1 mt-1">
-                    {item.isEdited && (
-                      <Text
-                        className={`text-[10px] italic ${
-                          isMe ? "text-white/70" : "text-textMuted"
-                        }`}
-                      >
-                        (ред.)
-                      </Text>
-                    )}
-                    <Text
-                      className={`text-[10px] ${
-                        isMe ? "text-white/70" : "text-textMuted"
-                      }`}
-                    >
-                      {formatTime(item._creationTime)}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              </View>
-            );
-          }}
+          renderItem={({ item }) => (
+            <SwipeableMessageItem
+              item={item}
+              isOwn={!!currentUser && item.senderId === currentUser._id}
+              onLongPress={() => handleMessageLongPress(item)}
+              onReply={handleStartReply}
+              onImagePress={(url) => setFullscreenImage(url)}
+              onAuthorPress={(authorId) => router.push(`/user/${authorId}`)}
+            />
+          )}
         />
       )}
 
       {/* Індикатор набору тексту іншими користувачами */}
       {typingUsers.length > 0 && <TypingDots typingUsers={typingUsers} />}
+
+      {/* Панель активного цитування (Reply Bar) */}
+      {replyTarget && (
+        <ReplyPreviewBar
+          replyTarget={replyTarget}
+          onCancel={() => setReplyTarget(null)}
+        />
+      )}
 
       {/* Панель активного редагування повідомлення */}
       {editingMessageId && (
@@ -496,51 +675,137 @@ export default function ChatScreen() {
         style={{ paddingBottom: Math.max(insets.bottom, 10) }}
         className="px-4 py-2 bg-surface border-t border-surfaceLight flex-row items-end gap-2"
       >
-        <TouchableOpacity
-          onPress={pickImage}
-          disabled={isSending || editingMessageId !== null}
-          className={`w-11 h-11 rounded-2xl items-center justify-center bg-secondary border border-surfaceLight ${
-            isSending || editingMessageId ? "opacity-40" : ""
-          }`}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="image-outline" size={20} color={COLORS.primary} />
-        </TouchableOpacity>
+        {recorderState.isRecording ? (
+          /* Інтерфейс активного запису голосового повідомлення */
+          <View className="flex-1 flex-row items-center justify-between bg-secondary border border-surfaceLight rounded-2xl px-4 py-2.5">
+            <View className="flex-row items-center gap-3">
+              <View className="w-3 h-3 rounded-full bg-danger" />
+              <Text className="text-white font-medium">
+                Запис: {recordingSeconds} с
+              </Text>
+            </View>
 
-        <TextInput
-          className="flex-1 bg-secondary border border-surfaceLight rounded-2xl px-4 py-2.5 text-white text-base max-h-28 min-h-[42px]"
-          placeholder={
-            editingMessageId
-              ? "Змініть текст..."
-              : selectedImageUri
-              ? "Додайте підпис до фото..."
-              : "Повідомлення..."
-          }
-          placeholderTextColor={COLORS.textMuted}
-          value={inputText}
-          onChangeText={handleTextChange}
-          multiline
-        />
+            <View className="flex-row items-center gap-3">
+              <TouchableOpacity
+                onPress={cancelRecording}
+                hitSlop={8}
+                className="p-1.5 active:opacity-70"
+              >
+                <Ionicons name="trash-outline" size={22} color={COLORS.danger} />
+              </TouchableOpacity>
 
-        <TouchableOpacity
-          onPress={handleSend}
-          disabled={!canSend || isSending}
-          className={`w-11 h-11 rounded-2xl items-center justify-center ${
-            canSend && !isSending ? "bg-primary" : "bg-secondary"
-          }`}
-          activeOpacity={0.8}
-        >
-          {isSending ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Ionicons
-              name={editingMessageId ? "checkmark" : "send"}
-              size={18}
-              color={canSend ? "#FFFFFF" : COLORS.textMuted}
+              <TouchableOpacity
+                onPress={stopAndSendRecording}
+                disabled={isSending}
+                className="w-10 h-10 rounded-full bg-primary items-center justify-center active:opacity-80"
+              >
+                {isSending ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Ionicons name="arrow-up" size={20} color="#FFFFFF" />
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : (
+          <>
+            <TouchableOpacity
+              onPress={pickImage}
+              disabled={isSending || editingMessageId !== null}
+              className={`w-11 h-11 rounded-2xl items-center justify-center bg-secondary border border-surfaceLight ${
+                isSending || editingMessageId ? "opacity-40" : ""
+              }`}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="image-outline" size={20} color={COLORS.primary} />
+            </TouchableOpacity>
+
+            <TextInput
+              className="flex-1 bg-secondary border border-surfaceLight rounded-2xl px-4 py-2.5 text-white text-base max-h-28 min-h-[42px]"
+              placeholder={
+                editingMessageId
+                  ? "Змініть текст..."
+                  : replyTarget
+                  ? `Відповідь для ${replyTarget.senderName}...`
+                  : selectedImageUri
+                  ? "Додайте підпис до фото..."
+                  : "Повідомлення..."
+              }
+              placeholderTextColor={COLORS.textMuted}
+              value={inputText}
+              onChangeText={handleTextChange}
+              multiline
             />
-          )}
-        </TouchableOpacity>
+
+            {showMicButton ? (
+              <View className="flex-row items-center gap-2">
+                <TouchableOpacity
+                  onPress={() => setIsVideoRecorderVisible(true)}
+                  disabled={isSending}
+                  className={`w-11 h-11 rounded-2xl items-center justify-center bg-secondary border border-surfaceLight ${
+                    isSending ? "opacity-40" : ""
+                  }`}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons
+                    name="videocam-outline"
+                    size={20}
+                    color={COLORS.primary}
+                  />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={startRecording}
+                  disabled={isSending}
+                  className={`w-11 h-11 rounded-2xl items-center justify-center bg-secondary border border-surfaceLight ${
+                    isSending ? "opacity-40" : ""
+                  }`}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons
+                    name="mic-outline"
+                    size={20}
+                    color={COLORS.primary}
+                  />
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity
+                onPress={handleSend}
+                disabled={!canSend || isSending}
+                className={`w-11 h-11 rounded-2xl items-center justify-center ${
+                  canSend && !isSending ? "bg-primary" : "bg-secondary"
+                }`}
+                activeOpacity={0.8}
+              >
+                {isSending ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Ionicons
+                    name={editingMessageId ? "checkmark" : "send"}
+                    size={18}
+                    color={canSend ? "#FFFFFF" : COLORS.textMuted}
+                  />
+                )}
+              </TouchableOpacity>
+            )}
+          </>
+        )}
       </View>
+
+      {/* Модальне вікно вибору реакції */}
+      <ReactionPickerModal
+        visible={!!reactionTargetId}
+        onClose={() => setReactionTargetId(null)}
+        onSelectEmoji={handleSelectReaction}
+      />
+
+      {/* Модальне вікно запису відеокружечка */}
+      <VideoNoteRecorder
+        visible={isVideoRecorderVisible}
+        onClose={() => setIsVideoRecorderVisible(false)}
+        onSendVideo={handleSendVideoNote}
+      />
 
       {/* Повноекранний переглядач зображення */}
       <ImageViewerModal

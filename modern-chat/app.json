@@ -8,7 +8,11 @@
     "scheme": "modernchat",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Додатку Modern Chat потрібен доступ до вашого мікрофона для запису та надсилання голосових повідомлень.",
+        "NSCameraUsageDescription": "Modern Chat потрібен доступ до камери для запису відеокружечків."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -17,7 +21,11 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA"
+      ]
     },
     "web": {
       "output": "server",
@@ -39,7 +47,21 @@
         {
           "photosPermission": "Додаток використовує доступ до галереї, щоб надсилати світлини у чаті."
         }
-      ]
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Додатку Modern Chat потрібен доступ до вашого мікрофона для запису та надсилання голосових повідомлень."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Modern Chat потрібен доступ до камери для запису відеокружечків.",
+          "microphonePermission": "Modern Chat потрібен доступ до мікрофона для запису звуку у відеокружечках."
+        }
+      ],
+      "expo-video"
     ],
     "experiments": {
       "typedRoutes": true,
