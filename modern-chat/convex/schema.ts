@@ -39,5 +39,6 @@ export default defineSchema({
     senderName: v.string(),
     senderPhoto: v.optional(v.string()),
     content: v.string(),
+    isEdited: v.optional(v.boolean()), // Прапорець редагування
   }).index("by_chat_room", ["chatRoomId"]),
 });
