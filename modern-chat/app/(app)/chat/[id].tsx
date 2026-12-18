@@ -24,6 +24,10 @@ import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { fetch } from "expo/fetch";
 import { ImageViewerModal } from "@/components/ImageViewerModal";
+import { TypingDots } from "@/components/TypingDots";
+
+const TYPING_TIMEOUT_MS = 3000;
+const TYPING_THROTTLE_MS = 1500;
 
 export default function ChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -40,12 +44,19 @@ export default function ChatScreen() {
   const deleteMessage = useMutation(api.messages.deleteMessage);
   const generateUploadUrl = useMutation(api.messages.generateUploadUrl);
   const sendMediaMessage = useMutation(api.messages.sendMediaMessage);
+  const typingIndicators = useQuery(api.typing.getTypingUsers, {
+    chatRoomId: roomId,
+  });
+  const setTyping = useMutation(api.typing.setTyping);
+  const clearTyping = useMutation(api.typing.clearTyping);
 
   const [inputText, setInputText] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState<Id<"messages"> | null>(null);
   const [selectedImageUri, setSelectedImageUri] = useState<string | null>(null);
   const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
+  const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  const lastTypingSentRef = useRef(0);
 
   // Автоматичне прокручування вниз при нових повідомленнях
   useEffect(() => {
@@ -56,10 +67,63 @@ export default function ChatScreen() {
     }
   }, [messages?.length]);
 
+  // Показуємо індикатор набору та автоматично приховуємо його через 3 с,
+  // навіть якщо інші користувачі більше не надсилають нових запитів
+  useEffect(() => {
+    if (!typingIndicators) return;
+
+    // Компенсуємо можливу розбіжність між годинником пристрою та сервером
+    const clockOffset = typingIndicators.now - Date.now();
+
+    const getActiveNames = () => {
+      const serverNow = Date.now() + clockOffset;
+      return typingIndicators.users
+        .filter((user) => serverNow - user.lastTypedAt < TYPING_TIMEOUT_MS)
+        .map((user) => user.userName);
+    };
+
+    const initialNames = getActiveNames();
+    setTypingUsers(initialNames);
+
+    if (initialNames.length === 0) return;
+
+    const interval = setInterval(() => {
+      const activeNames = getActiveNames();
+      setTypingUsers(activeNames);
+      if (activeNames.length === 0) {
+        clearInterval(interval);
+      }
+    }, 500);
+
+    return () => clearInterval(interval);
+  }, [typingIndicators]);
+
+  // Очищаємо індикатор набору при виході з кімнати
+  useEffect(() => {
+    return () => {
+      clearTyping({ chatRoomId: roomId }).catch(() => {});
+    };
+  }, [clearTyping, roomId]);
+
   // Скасування режиму редагування
   const cancelEditing = () => {
     setEditingMessageId(null);
     setInputText("");
+  };
+
+  // Введення тексту з тротлінгом запитів (не частіше одного разу на 1.5 с)
+  const handleTextChange = (text: string) => {
+    setInputText(text);
+
+    // Під час редагування повідомлення не сповіщаємо про набір нового тексту
+    if (editingMessageId) return;
+    if (!text.trim()) return;
+
+    const now = Date.now();
+    if (now - lastTypingSentRef.current > TYPING_THROTTLE_MS) {
+      lastTypingSentRef.current = now;
+      setTyping({ chatRoomId: roomId }).catch(() => {});
+    }
   };
 
   // Вибір зображення з галереї телефону
@@ -144,6 +208,10 @@ export default function ChatScreen() {
         });
         setInputText("");
       }
+
+      // Після успішного надсилання прибираємо індикатор набору
+      lastTypingSentRef.current = 0;
+      clearTyping({ chatRoomId: roomId }).catch(() => {});
     } catch (error) {
       console.error("Error sending message", error);
       Alert.alert(
@@ -366,6 +434,9 @@ export default function ChatScreen() {
         />
       )}
 
+      {/* Індикатор набору тексту іншими користувачами */}
+      {typingUsers.length > 0 && <TypingDots typingUsers={typingUsers} />}
+
       {/* Панель активного редагування повідомлення */}
       {editingMessageId && (
         <View className="flex-row items-center justify-between px-4 py-2 bg-secondary border-t border-surfaceLight">
@@ -443,7 +514,7 @@ export default function ChatScreen() {
           }
           placeholderTextColor={COLORS.textMuted}
           value={inputText}
-          onChangeText={setInputText}
+          onChangeText={handleTextChange}
           multiline
         />
 

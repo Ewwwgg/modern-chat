@@ -43,4 +43,14 @@ export default defineSchema({
     storageId: v.optional(v.id("_storage")), // ID файлу в Convex Storage
     isEdited: v.optional(v.boolean()), // Прапорець редагування
   }).index("by_chat_room", ["chatRoomId"]),
+
+  // Індикатори набору тексту ("Користувач друкує...")
+  typingIndicators: defineTable({
+    chatRoomId: v.id("chatRooms"),
+    userId: v.id("users"),
+    userName: v.string(),
+    lastTypedAt: v.number(),
+  })
+    .index("by_room", ["chatRoomId"])
+    .index("by_user_and_room", ["userId", "chatRoomId"]),
 });

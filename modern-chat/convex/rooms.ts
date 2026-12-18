@@ -86,6 +86,16 @@ export const deleteRoom = mutation({
       await ctx.db.delete(message._id);
     }
 
+    // Видаляємо індикатори набору тексту цієї кімнати
+    const typingIndicators = await ctx.db
+      .query("typingIndicators")
+      .withIndex("by_room", (q) => q.eq("chatRoomId", args.roomId))
+      .collect();
+
+    for (const indicator of typingIndicators) {
+      await ctx.db.delete(indicator._id);
+    }
+
     // Видаляємо саму кімнату
     await ctx.db.delete(args.roomId);
   },
