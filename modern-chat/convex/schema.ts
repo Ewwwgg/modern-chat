@@ -38,7 +38,9 @@ export default defineSchema({
     senderId: v.id("users"),
     senderName: v.string(),
     senderPhoto: v.optional(v.string()),
-    content: v.string(),
+    content: v.optional(v.string()), // Текст повідомлення (опціональний для медіа)
+    imageUrl: v.optional(v.string()), // Публічне посилання на зображення
+    storageId: v.optional(v.id("_storage")), // ID файлу в Convex Storage
     isEdited: v.optional(v.boolean()), // Прапорець редагування
   }).index("by_chat_room", ["chatRoomId"]),
 });

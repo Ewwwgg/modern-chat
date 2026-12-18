@@ -20,6 +20,10 @@ import { Doc, Id } from "@/convex/_generated/dataModel";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS } from "@/constants/theme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import * as ImagePicker from "expo-image-picker";
+import { File } from "expo-file-system";
+import { fetch } from "expo/fetch";
+import { ImageViewerModal } from "@/components/ImageViewerModal";
 
 export default function ChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -34,10 +38,14 @@ export default function ChatScreen() {
   const sendMessage = useMutation(api.messages.sendMessage);
   const editMessage = useMutation(api.messages.editMessage);
   const deleteMessage = useMutation(api.messages.deleteMessage);
+  const generateUploadUrl = useMutation(api.messages.generateUploadUrl);
+  const sendMediaMessage = useMutation(api.messages.sendMediaMessage);
 
   const [inputText, setInputText] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState<Id<"messages"> | null>(null);
+  const [selectedImageUri, setSelectedImageUri] = useState<string | null>(null);
+  const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
 
   // Автоматичне прокручування вниз при нових повідомленнях
   useEffect(() => {
@@ -54,10 +62,61 @@ export default function ChatScreen() {
     setInputText("");
   };
 
+  // Вибір зображення з галереї телефону
+  const pickImage = async () => {
+    if (isSending) return;
+
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          "Немає доступу до галереї",
+          "Дозвольте доступ до медіатеки, щоб надіслати зображення."
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets[0]?.uri) {
+        setSelectedImageUri(result.assets[0].uri);
+      }
+    } catch (error) {
+      console.error("Error picking image", error);
+      Alert.alert("Помилка", "Не вдалося вибрати зображення");
+    }
+  };
+
+  // Завантаження зображення у Convex Storage
+  const uploadImage = async (uri: string) => {
+    const uploadUrl = await generateUploadUrl();
+    const file = new File(uri);
+
+    const uploadResponse = await fetch(uploadUrl, {
+      method: "POST",
+      headers: { "Content-Type": file.type || "image/jpeg" },
+      body: file,
+    });
+
+    if (!uploadResponse.ok) {
+      throw new Error(`Upload failed with status ${uploadResponse.status}`);
+    }
+
+    const { storageId } = (await uploadResponse.json()) as {
+      storageId: Id<"_storage">;
+    };
+    return storageId;
+  };
+
   // Відправка нового повідомлення або збереження відредагованого
   const handleSend = async () => {
     const text = inputText.trim();
-    if (!text || isSending) return;
+    if (isSending) return;
+    if (editingMessageId ? !text : !text && !selectedImageUri) return;
 
     setIsSending(true);
     try {
@@ -67,19 +126,32 @@ export default function ChatScreen() {
           content: text,
         });
         setEditingMessageId(null);
+        setInputText("");
+      } else if (selectedImageUri) {
+        // Завантажуємо фото в Convex Storage та надсилаємо медіа-повідомлення
+        const storageId = await uploadImage(selectedImageUri);
+        await sendMediaMessage({
+          chatRoomId: roomId,
+          storageId,
+          caption: text || undefined,
+        });
+        setSelectedImageUri(null);
+        setInputText("");
       } else {
         await sendMessage({
           chatRoomId: roomId,
           content: text,
         });
+        setInputText("");
       }
-      setInputText("");
     } catch (error) {
       console.error("Error sending message", error);
       Alert.alert(
         "Помилка",
         editingMessageId
           ? "Не вдалося зберегти зміни"
+          : selectedImageUri
+          ? "Не вдалося надіслати зображення"
           : "Не вдалося надіслати повідомлення"
       );
     } finally {
@@ -126,6 +198,7 @@ export default function ChatScreen() {
         onPress: () => {
           setEditingMessageId(message._id);
           setInputText(message.content ?? "");
+          setSelectedImageUri(null);
         },
       });
     }
@@ -140,6 +213,10 @@ export default function ChatScreen() {
 
     Alert.alert("Дії з повідомленням", "Оберіть дію:", actions);
   };
+
+  const canSend = editingMessageId
+    ? inputText.trim().length > 0
+    : inputText.trim().length > 0 || !!selectedImageUri;
 
   const formatTime = (timestamp?: number) => {
     if (!timestamp) return "";
@@ -247,9 +324,23 @@ export default function ChatScreen() {
                       {item.senderName}
                     </Text>
                   )}
-                  <Text className="text-white text-base leading-5">
-                    {item.content}
-                  </Text>
+                  {item.imageUrl ? (
+                    <TouchableOpacity
+                      activeOpacity={0.9}
+                      onPress={() => setFullscreenImage(item.imageUrl ?? null)}
+                    >
+                      <Image
+                        source={{ uri: item.imageUrl }}
+                        className="w-56 h-56 rounded-xl mb-1 bg-surface"
+                        resizeMode="cover"
+                      />
+                    </TouchableOpacity>
+                  ) : null}
+                  {item.content ? (
+                    <Text className="text-white text-base leading-5">
+                      {item.content}
+                    </Text>
+                  ) : null}
                   <View className="flex-row items-center justify-end gap-1 mt-1">
                     {item.isEdited && (
                       <Text
@@ -295,15 +386,60 @@ export default function ChatScreen() {
         </View>
       )}
 
+      {/* Прев'ю вибраного зображення перед відправкою */}
+      {selectedImageUri && (
+        <View className="flex-row items-center px-4 py-2 bg-secondary border-t border-surfaceLight">
+          <Image
+            source={{ uri: selectedImageUri }}
+            className="w-12 h-12 rounded-lg mr-3"
+          />
+          <View className="flex-1 mr-2">
+            <Text className="text-white text-xs font-semibold">
+              {isSending ? "Завантаження фото..." : "Фото додано до відправки"}
+            </Text>
+            <Text className="text-textMuted text-[10px] mt-0.5">
+              {isSending
+                ? "Зачекайте, триває завантаження"
+                : "Додайте підпис або надішліть як є"}
+            </Text>
+          </View>
+          {isSending ? (
+            <ActivityIndicator size="small" color={COLORS.primary} />
+          ) : (
+            <TouchableOpacity
+              onPress={() => setSelectedImageUri(null)}
+              hitSlop={8}
+            >
+              <Ionicons name="close-circle" size={22} color={COLORS.danger} />
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+
       {/* Панель введення повідомлення */}
       <View
         style={{ paddingBottom: Math.max(insets.bottom, 10) }}
         className="px-4 py-2 bg-surface border-t border-surfaceLight flex-row items-end gap-2"
       >
+        <TouchableOpacity
+          onPress={pickImage}
+          disabled={isSending || editingMessageId !== null}
+          className={`w-11 h-11 rounded-2xl items-center justify-center bg-secondary border border-surfaceLight ${
+            isSending || editingMessageId ? "opacity-40" : ""
+          }`}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="image-outline" size={20} color={COLORS.primary} />
+        </TouchableOpacity>
+
         <TextInput
           className="flex-1 bg-secondary border border-surfaceLight rounded-2xl px-4 py-2.5 text-white text-base max-h-28 min-h-[42px]"
           placeholder={
-            editingMessageId ? "Змініть текст..." : "Повідомлення..."
+            editingMessageId
+              ? "Змініть текст..."
+              : selectedImageUri
+              ? "Додайте підпис до фото..."
+              : "Повідомлення..."
           }
           placeholderTextColor={COLORS.textMuted}
           value={inputText}
@@ -313,9 +449,9 @@ export default function ChatScreen() {
 
         <TouchableOpacity
           onPress={handleSend}
-          disabled={!inputText.trim() || isSending}
+          disabled={!canSend || isSending}
           className={`w-11 h-11 rounded-2xl items-center justify-center ${
-            inputText.trim() && !isSending ? "bg-primary" : "bg-secondary"
+            canSend && !isSending ? "bg-primary" : "bg-secondary"
           }`}
           activeOpacity={0.8}
         >
@@ -325,11 +461,18 @@ export default function ChatScreen() {
             <Ionicons
               name={editingMessageId ? "checkmark" : "send"}
               size={18}
-              color={inputText.trim() ? "#FFFFFF" : COLORS.textMuted}
+              color={canSend ? "#FFFFFF" : COLORS.textMuted}
             />
           )}
         </TouchableOpacity>
       </View>
+
+      {/* Повноекранний переглядач зображення */}
+      <ImageViewerModal
+        visible={!!fullscreenImage}
+        imageUrl={fullscreenImage}
+        onClose={() => setFullscreenImage(null)}
+      />
     </KeyboardAvoidingView>
   );
 }

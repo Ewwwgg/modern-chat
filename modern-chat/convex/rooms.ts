@@ -75,6 +75,14 @@ export const deleteRoom = mutation({
       .collect();
 
     for (const message of messages) {
+      // Видаляємо пов'язаний файл із Convex Storage (якщо він є)
+      if (message.storageId) {
+        try {
+          await ctx.storage.delete(message.storageId);
+        } catch (error) {
+          console.error("Не вдалося видалити файл із сховища", error);
+        }
+      }
       await ctx.db.delete(message._id);
     }
 

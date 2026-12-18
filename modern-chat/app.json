@@ -33,7 +33,13 @@
           "imageWidth": 76
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Додаток використовує доступ до галереї, щоб надсилати світлини у чаті."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
