@@ -1,56 +1,139 @@
-# Welcome to your Expo app 👋
+# Modern Chat 💬
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Сучасний мобільний месенджер на **React Native / Expo** із реактивним бекендом **Convex**, авторизацією **Convex Auth** та хмарним сховищем зображень **Convex Storage**.
 
-## Get started
+Проєкт є продовженням домашнього завдання №7 (етапи 01–05) і реалізує етапи 06–08: редагування та видалення повідомлень, медіа-повідомлення (зображення) та індикатор набору тексту в реальному часі.
 
-1. Install dependencies
+## Можливості
 
-   ```bash
-   npm install
-   ```
+### Авторизація та профіль
+- Реєстрація та вхід за email/паролем через Convex Auth.
+- Захищені групи маршрутів `(auth)` / `(app)` з автоматичними переходами за станом автентифікації.
+- Екран профілю з даними користувача та виходом з акаунта.
 
-2. Start the app
+### Чат-кімнати
+- Список кімнат із прев'ю останнього повідомлення.
+- Створення нової кімнати (назва + опис).
+- Екран інформації про кімнату та видалення кімнати автором разом з усіма повідомленнями, файлами сховища й індикаторами набору тексту.
 
-   ```bash
-   npx expo start
-   ```
+### Повідомлення в реальному часі
+- Обмін текстовими повідомленнями без перезавантаження.
+- Аватари співрозмовників, імена відправників, час надсилання.
 
-In the output, you'll find options to open the app in a
+### Редагування та видалення (етап 06)
+- Довге натискання на власне повідомлення відкриває контекстне меню: «Редагувати» / «Видалити» / «Скасувати».
+- Режим редагування: текст підставляється в поле введення, над полем з'являється панель «Редагування повідомлення» з кнопкою скасування (хрестик).
+- Відредаговані повідомлення мають позначку `(ред.)` біля часу.
+- Видалення відбувається через діалог підтвердження.
+- Перевірка авторства на стороні Convex (`editMessage`, `deleteMessage`).
+- Прев'ю останнього повідомлення кімнати коректно оновлюється після редагування/видалення та очищується, якщо повідомлень не залишилось.
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+### Медіа-повідомлення (етап 07)
+- Вибір зображень із галереї телефону через `expo-image-picker` (з перевіркою дозволів).
+- Прев'ю вибраного зображення перед відправкою з можливістю скасувати вибір.
+- Завантаження у Convex Storage (`generateUploadUrl`, `File` з `expo-file-system` + `fetch` з `expo/fetch`), індикатор завантаження та обробка помилок.
+- Відправка фото з підписом і без підпису (`sendMediaMessage`).
+- Відображення фото в бульбашці повідомлення.
+- Повноекранний переглядач `components/ImageViewerModal.tsx` після натискання на фото.
+- Видалення файлів зі сховища разом із повідомленням (`deleteMessage`) та кімнатою (`deleteRoom`).
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+### Індикатор набору тексту (етап 08)
+- Таблиця `typingIndicators` і функції `setTyping`, `clearTyping`, `getTypingUsers` у `convex/typing.ts`.
+- Тротлінг запитів: `setTyping` надсилається не частіше одного разу на 1.5 с.
+- Анімовані три крапки — `components/TypingDots.tsx`.
+- Індикатор автоматично зникає через 3 секунди неактивності навіть без нових запитів (клієнтський таймер на основі `lastTypedAt`).
+- Стан очищується після надсилання повідомлення та при виході з кімнати.
 
-## Get a fresh project
+## Стек технологій
 
-When you're ready, run:
+- **Expo SDK 58**, React Native 0.88, React 19, Expo Router
+- **NativeWind 4** / Tailwind CSS (палітра в `constants/theme.ts` та `tailwind.config.js`)
+- **Convex 1.52** — queries, mutations, Convex Storage
+- **@convex-dev/auth** — авторизація
+- **expo-image-picker**, **expo-file-system** — робота із зображеннями
+- **@expo/vector-icons** (Ionicons) — іконки
 
-```bash
-npm run reset-project
+## Структура проєкту
+
+```
+modern-chat/
+├── app/
+│   ├── (auth)/            # екрани входу/реєстрації
+│   ├── (app)/             # основні екрани: кімнати, чат, профіль, налаштування
+│   │   ├── chat/[id].tsx  # екран чату (редагування, медіа, індикатор набору)
+│   │   ├── settings/[id].tsx
+│   │   ├── index.tsx
+│   │   ├── new-room.tsx
+│   │   └── profile.tsx
+│   ├── _layout.tsx
+│   └── index.tsx
+├── components/
+│   ├── InitialLayout.tsx
+│   ├── ImageViewerModal.tsx
+│   └── TypingDots.tsx
+├── constants/theme.ts
+├── convex/
+│   ├── auth.ts / auth.config.ts / http.ts
+│   ├── schema.ts          # users, chatRooms, messages, typingIndicators
+│   ├── rooms.ts           # listRooms, getRoom, createRoom, deleteRoom
+│   ├── messages.ts        # list/send/edit/delete, generateUploadUrl, sendMediaMessage
+│   ├── typing.ts          # setTyping, clearTyping, getTypingUsers
+│   └── users.ts
+└── assets/
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+## Запуск проєкту
 
-### Other setup steps
+### 1. Встановлення залежностей
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```bash
+npm install
+```
 
-## Learn more
+### 2. Налаштування Convex
 
-To learn more about developing your project with Expo, look at the following resources:
+Проєкт використовує існуючий Convex-проєкт; файл `.env.local` не комітиться в Git. Якщо файл `.env.local` відсутній, виконайте:
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```bash
+npx convex dev
+```
 
-## Join the community
+Команда авторизує вас у Convex, підключить dev-деплоймент і згенерує `.env.local` зі змінними:
 
-Join our community of developers creating universal apps.
+- `CONVEX_DEPLOYMENT`
+- `EXPO_PUBLIC_CONVEX_URL`
+- `EXPO_PUBLIC_CONVEX_SITE_URL`
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Після змін у `convex/` функції та схема розгортаються командою `npx convex dev` (або одноразово `npx convex dev --once`).
+
+### 3. Запуск додатку
+
+```bash
+npx expo start          # інтерактивний вибір платформи
+npx expo start --android
+npx expo start --ios
+npx expo start --web
+```
+
+> **Примітка:** для функцій із нативним кодом (`expo-image-picker`) у development build використовуйте `npx expo run:android` / `npx expo run:ios` або EAS Build. У Expo Go модуль `expo-image-picker` доступний, оскільки входить до складу Expo Go.
+
+## Скрипти та перевірки
+
+| Команда | Призначення |
+|---|---|
+| `npm start` | Запуск Expo dev server |
+| `npm run android` | Запуск на Android |
+| `npm run ios` | Запуск на iOS |
+| `npm run web` | Запуск у браузері |
+| `npx tsc --noEmit` | Перевірка типів TypeScript |
+| `npx expo export --platform android` | Перевірка збірки Android-бандлу |
+| `npx convex dev --once` | Розгортання функцій Convex і генерація типів |
+
+## Перевірка функціоналу
+
+1. Увійдіть під двома різними акаунтами (два пристрої або два вікна: емулятор + Expo Go / веб).
+2. Відкрийте одну й ту саму кімнату.
+3. **Редагування/видалення:** довге натискання на власне повідомлення → «Редагувати» → змініть текст → надішліть; перевірте позначку `(ред.)`. Скасування редагування — хрестик над полем введення. Видалення — через діалог підтвердження; перевірте оновлення списку кімнат.
+4. **Медіа:** натисніть іконку зображення → виберіть фото → перевірте прев'ю → надішліть із підписом і без нього. Натисніть на фото в чаті — відкриється повноекранний переглядач. Видаліть фото-повідомлення — файл зникає зі сховища.
+5. **Індикатор набору:** почніть друкувати в чаті на одному пристрої — на іншому з'явиться «… друкує» з анімованими крапками. Перестаньте друкувати — індикатор зникне через ~3 секунди. Після надсилання повідомлення або виходу з кімнати індикатор очищується одразу.
+
