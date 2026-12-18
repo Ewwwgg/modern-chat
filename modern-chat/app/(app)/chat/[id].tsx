@@ -396,6 +396,10 @@ export default function ChatScreen() {
                     <TouchableOpacity
                       activeOpacity={0.9}
                       onPress={() => setFullscreenImage(item.imageUrl ?? null)}
+                      onLongPress={
+                        isMe ? () => handleMessageLongPress(item) : undefined
+                      }
+                      delayLongPress={300}
                     >
                       <Image
                         source={{ uri: item.imageUrl }}
