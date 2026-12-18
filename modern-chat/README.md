@@ -2,7 +2,7 @@
 
 Сучасний мобільний месенджер на **React Native / Expo** із реактивним бекендом **Convex**, авторизацією **Convex Auth** та хмарним сховищем зображень **Convex Storage**.
 
-Проєкт є продовженням домашнього завдання №7 (етапи 01–05) і реалізує етапи 06–15: редагування та видалення повідомлень, медіа-повідомлення (зображення), індикатор набору тексту в реальному часі, відповіді на повідомлення (reply / swipe-to-reply), кастомізацію профілів з аватарками, свайп-дії з чат-кімнатами, голосові повідомлення, реакції емодзі, відеокружечки та пагінацію історії чату.
+Проєкт є продовженням домашнього завдання №7 (етапи 01–05) і реалізує етапи 06–15, а також push-сповіщення: редагування та видалення повідомлень, медіа-повідомлення (зображення), індикатор набору тексту в реальному часі, відповіді на повідомлення (reply / swipe-to-reply), кастомізацію профілів з аватарками, свайп-дії з чат-кімнатами, голосові повідомлення, реакції емодзі, відеокружечки, пагінацію історії чату та push-сповіщення про нові повідомлення.
 
 ## Можливості
 
@@ -94,6 +94,18 @@
 - Довантаження історії при скролі вгору: `onEndReached` → `loadMore(25)`; у верхній частині списку (`ListFooterComponent`) показується `ActivityIndicator` під час `LoadingMore`.
 - Початкове завантаження показує спінер (`status === "LoadingFirstPage"`), а порожній чат — заглушку «Повідомлень ще немає».
 
+### Push-сповіщення (Push Notifications)
+- Пакет `expo-notifications` (~58.1.12, сумісний із Expo SDK 58); плагін `expo-notifications` і дозвіл `POST_NOTIFICATIONS` налаштовані в `app.json` (колір `#3B82F6`, канал за замовчуванням `default`).
+- Запит дозволу на сповіщення, створення Android-каналу `default` та отримання **Expo Push Token** (`getExpoPushTokenAsync` з `projectId` із `Constants.expoConfig.extra.eas.projectId` / `Constants.easConfig.projectId`) — `lib/notifications.ts`.
+- Токен зберігається в Convex у таблиці `pushTokens` з прив'язкою до авторизованого користувача (`registerPushToken`, `unregisterPushToken`). Один користувач може мати кілька пристроїв — кожен пристрій зберігає власний токен (унікальність за токеном, індекси `by_user` і `by_token`).
+- Після входу в акаунт пристрій реєструється автоматично (`components/PushNotificationsProvider.tsx`); якщо Expo Push Token змінюється на пристрої, токен оновлюється в Convex (`addPushTokenListener`).
+- При відправці текстового повідомлення, фото, голосового повідомлення або відеокружечка мутація планує `internal.push.sendMessagePush` (`ctx.scheduler.runAfter`). Action надсилає повідомлення через Expo Push API (`https://exp.host/--/api/v2/push/send`, батчами до 100 токенів) усім користувачам з увімкненими сповіщеннями, **крім відправника**.
+- Зміст сповіщення: заголовок — назва чат-кімнати; текст — `Ім'я відправника: текст повідомлення` (для фото — `📷 Фото` або `📷 Фото: підпис`, для голосового — `🎤 Голосове повідомлення`, для відеокружечка — `🎬 Відеокружечок`). У `data` передаються `chatRoomId`, `roomTitle`, `senderName`.
+- Натискання на сповіщення (у тому числі холодний старт застосунку) відкриває відповідну чат-кімнату через Expo Router (`router.push("/chat/" + roomId)`).
+- У профілі користувача (`app/(app)/profile.tsx`) додано перемикач «Push-сповіщення»: вимкнення зберігає `pushNotificationsEnabled: false` і видаляє токени користувача; увімкнення повторно запитує дозвіл і реєструє пристрій.
+- Обробка помилок: відсутній/відхилений дозвіл (підказка та кнопка «Відкрити налаштування»), непідтримуване середовище (веб, Expo Go на Android), відсутній `EAS projectId`, помилки мережі/Expo Push API (логування, не блокують відправку повідомлень), недійсні токени за тікетом `DeviceNotRegistered` (автоматично видаляються з `pushTokens`), вихід з акаунта (токен пристрою видаляється перед `signOut`).
+- Показ сповіщень у відкритому застосунку налаштовано через `Notifications.setNotificationHandler` у `app/_layout.tsx` (`shouldShowBanner`, `shouldShowList`, `shouldPlaySound`).
+
 ## Стек технологій
 
 - **Expo SDK 58**, React Native 0.88, React 19, Expo Router
@@ -104,6 +116,7 @@
 - **expo-image-picker**, **expo-file-system** — робота із зображеннями
 - **expo-audio** — запис і відтворення голосових повідомлень
 - **expo-camera**, **expo-video**, **react-native-svg** — запис і відтворення відеокружечків
+- **expo-notifications** — push-сповіщення (Expo Push Token, Expo Push API на стороні Convex)
 - **@expo/vector-icons** (Ionicons) — іконки
 
 ## Структура проєкту
@@ -133,13 +146,17 @@ modern-chat/
 │   ├── ReactionPickerModal.tsx   # вибір емодзі для реакції
 │   ├── ReactionBadges.tsx        # бейджі реакцій під повідомленням
 │   ├── VideoNoteRecorder.tsx     # запис відеокружечка
-│   └── VideoNotePlayer.tsx       # круглий відеоплеєр із прогресом
+│   ├── VideoNotePlayer.tsx       # круглий відеоплеєр із прогресом
+│   └── PushNotificationsProvider.tsx # провайдер push-сповіщень (реєстрація, переходи за тапом, перемикач)
 ├── constants/theme.ts
+├── lib/
+│   └── notifications.ts   # дозволи, Android-канал, отримання Expo Push Token
 ├── convex/
 │   ├── auth.ts / auth.config.ts / http.ts
-│   ├── schema.ts          # users, chatRooms, messages, typingIndicators
+│   ├── schema.ts          # users, chatRooms, messages, typingIndicators, pushTokens
 │   ├── rooms.ts           # listRooms, getRoom, createRoom, deleteRoom
 │   ├── messages.ts        # list/getPaginatedMessages, send/edit/delete, media/audio/video, generateUploadUrl
+│   ├── push.ts            # registerPushToken, unregisterPushToken, setNotificationsEnabled, sendMessagePush (Expo Push API)
 │   ├── typing.ts          # setTyping, clearTyping, getTypingUsers
 │   ├── reactions.ts       # toggleReaction, getMessageReactions
 │   └── users.ts           # currentUser, generateAvatarUploadUrl, updateUserProfile, getUserProfile
@@ -181,6 +198,36 @@ npx expo start --web
 
 > **Примітка:** для функцій із нативним кодом (`expo-image-picker`) у development build використовуйте `npx expo run:android` / `npx expo run:ios` або EAS Build. У Expo Go модуль `expo-image-picker` доступний, оскільки входить до складу Expo Go.
 
+### 4. Налаштування push-сповіщень (EAS / FCM / development build)
+
+Push-сповіщення потребують **development build** (або release build) на фізичному пристрої чи емуляторі з Google Play Services:
+
+- **Expo Go на Android не підтримує push-сповіщення** починаючи з Expo SDK 53. У застосунку це обробляється: замість помилки показується підказка про необхідність development build. На веб-версії push-сповіщення також недоступні.
+- **EAS `projectId`.** Для `getExpoPushTokenAsync` потрібен `projectId`. Він береться з `Constants.expoConfig.extra.eas.projectId` або `Constants.easConfig.projectId`. Якщо проєкт ще не прив'язаний до EAS, виконайте `npx eas-cli@latest init` та додайте отриманий UUID у `app.json`:
+
+  ```json
+  {
+    "expo": {
+      "extra": {
+        "eas": {
+          "projectId": "<ваш-eas-project-id>"
+        }
+      }
+    }
+  }
+  ```
+
+  У репозиторії `projectId` та облікові дані навмисно не вказані — використовуйте власні EAS/Firebase/Apple credentials.
+- **Android (FCM v1).** Expo Push Service доставляє повідомлення через Firebase Cloud Messaging:
+  1. Створіть проєкт у Firebase Console і додайте Android-додаток з package name `com.ewgen12.modernchat` (або власним із `app.json`).
+  2. У Firebase Console → Project settings → Service accounts → Generate new private key (JSON).
+  3. Завантажте ключ у EAS: `npx eas-cli@latest credentials` → Android → Push Notifications (FCM V1) → Upload a new service account key. Або налаштуйте через Expo dashboard (Project → Credentials).
+- **iOS (APNs).** Потрібен платний Apple Developer Account; ключ APNs завантажується через `npx eas-cli@latest credentials` (iOS → Push Notifications).
+- **Збірка development build:** `npx eas-cli@latest build --profile development --platform android` (або локально `npx expo run:android` за наявності Android SDK / JDK).
+- **Необов'язковий `EXPO_ACCESS_TOKEN`.** Якщо у налаштуваннях Expo-проєкту увімкнено «Enhanced Push Security», додайте токен у Convex: `npx convex env set EXPO_ACCESS_TOKEN <token>`. Action `sendMessagePush` автоматично додає заголовок `Authorization: Bearer ...`, якщо змінна задана.
+- **Розгортання Convex:** `npx convex dev --once` створює таблицю `pushTokens` з індексами `by_user` / `by_token` та публікує функції `convex/push.ts`.
+- **Іконка сповіщень Android (необов'язково):** для власної білої монохромної іконки 96×96 px додайте файл, наприклад `assets/images/notification-icon.png`, і вкажіть його в плагіні `expo-notifications` у `app.json` (`"icon": "./assets/images/notification-icon.png"`), після чого перезберіть застосунок.
+
 ## Скрипти та перевірки
 
 | Команда | Призначення |
@@ -191,6 +238,7 @@ npx expo start --web
 | `npm run web` | Запуск у браузері |
 | `npx tsc --noEmit` | Перевірка типів TypeScript |
 | `npx expo export --platform android` | Перевірка збірки Android-бандлу |
+| `npx expo prebuild --platform android --no-install` | Генерація нативного Android-проєкту (перевірка config plugin, зокрема `expo-notifications`) |
 | `npx convex dev --once` | Розгортання функцій Convex і генерація типів |
 
 ## Перевірка функціоналу
@@ -207,4 +255,21 @@ npx expo start --web
 10. **Реакції:** довге натискання на повідомлення → «Реакція» → оберіть емодзі. Під бульбашкою з'явиться бейдж `🔥 1`, підсвічений акцентним кольором. Натисніть бейдж повторно — реакція зніметься; з іншого акаунта лічильник збільшиться до `🔥 2`.
 11. **Відеокружечки:** у порожньому полі введення натисніть іконку відеокамери, надайте дозволи на камеру та мікрофон. Натисніть кнопку запису — таймер відраховує до 1:00 (запис зупиняється автоматично). Після зупинки відео завантажується, а в чаті з'являється круглий відеокружечок, який автоматично відтворюється без звуку; тап по кружечку вмикає/вимикає звук, навколо рухається круговий індикатор прогресу.
 12. **Пагінація:** у кімнаті з великою кількістю повідомлень екран відкривається миттєво (перші 25 повідомлень, найновіші — внизу). Прокрутіть список вгору — з'явиться індикатор завантаження і підвантажаться наступні 25 старіших повідомлень. Нове повідомлення з'являється внизу чату автоматично.
+
+### Перевірка push-сповіщень
+
+Потрібні: development build на Android/iOS-пристрої (або Android-емуляторі з Google Play Services), налаштовані EAS `projectId` і FCM/APNs credentials, а також два акаунти (два пристрої або пристрій + емулятор).
+
+13. **Дозвіл і токен:** увійдіть в акаунт на першому пристрої → з'явиться системний запит дозволу на сповіщення → надайте дозвіл. У Convex Dashboard (таблиця `pushTokens`) має з'явитися запис із токеном `ExponentPushToken[...]` / `ExpoPushToken[...]`, прив'язаний до `userId` цього користувача.
+14. **Кілька пристроїв:** увійдіть тим самим акаунтом на другому пристрої та надайте дозвіл — у таблиці `pushTokens` буде два різні токени з однаковим `userId`.
+15. **Текстове повідомлення:** надішліть текст із другого акаунта в кімнату → на першому пристрої з'явиться push-сповіщення: заголовок — назва кімнати, текст — `Ім'я відправника: текст повідомлення`. Відправник не отримує сповіщення про власне повідомлення.
+16. **Фото:** надішліть зображення з підписом або без нього → сповіщення містить `📷 Фото` (або `📷 Фото: підпис`). Аналогічно перевіряються голосові (`🎤 Голосове повідомлення`) та відеокружечки (`🎬 Відеокружечок`).
+17. **Перехід за натисканням:** натисніть на сповіщення (застосунок відкритий, у фоні або закритий) — має відкритися саме чат-кімната з повідомленням (`/chat/[id]`).
+18. **Перемикач у профілі:** у профілі вимкніть «Push-сповіщення» → записи користувача в `pushTokens` зникають, нові повідомлення більше не надсилають push. Увімкніть перемикач знову → токен реєструється повторно, сповіщення знову надходять.
+19. **Відсутній дозвіл:** відхиліть дозвіл у системному діалозі або вимкніть сповіщення в налаштуваннях ОС → у профілі показується статус «Дозвіл заблоковано…» та кнопка «Відкрити налаштування»; перемикач не призводить до помилки.
+20. **Вихід з акаунта:** натисніть «Вийти з акаунта» → токен цього пристрою видаляється з `pushTokens`; після виходу сповіщення на пристрій не надходять.
+21. **Недійсний токен:** якщо токен відкликано (наприклад, додаток видалено або дані очищено), Expo Push API повертає тікет з помилкою `DeviceNotRegistered` → action логує помилку та автоматично видаляє такий токен із `pushTokens`. Інші помилки Expo Push API/мережі логуються в Convex Logs і не блокують відправку повідомлень.
+22. **Ручний тест доставки:** знайдіть токен у `pushTokens` і надішліть тестове сповіщення через інструмент Expo: https://expo.dev/notifications (потрібен той самий EAS `projectId`).
+
+> **Примітка про перевірку:** у поточному середовищі виконано `npx tsc --noEmit`, `npx expo export --platform android` (успішна збірка Android-бандлу), `npx expo prebuild --platform android --no-install` (у згенерованому `AndroidManifest.xml` підтверджено `POST_NOTIFICATIONS`, канал `default` і колір сповіщень) та `npx convex dev --once` (функції та індекси `pushTokens` розгорнуто в dev-деплоймент). Реальна доставка push на пристрій не перевірялася, оскільки для цього потрібні власні EAS/FCM/APNs credentials, development build і фізичний пристрій; локальний Android SDK/JDK у середовищі відсутній.
 

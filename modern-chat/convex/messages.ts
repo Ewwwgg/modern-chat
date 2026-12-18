@@ -1,5 +1,6 @@
 // convex/messages.ts
 import { mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
@@ -123,6 +124,14 @@ export const sendMessage = mutation({
     await ctx.db.patch(args.chatRoomId, {
       lastMessage: formatLastMessage({ senderName, content: trimmedContent }),
       lastMessageAt: Date.now(),
+    });
+
+    // 3. Надсилаємо push-сповіщення іншим користувачам (окрім відправника)
+    await ctx.scheduler.runAfter(0, internal.push.sendMessagePush, {
+      chatRoomId: args.chatRoomId,
+      senderId: userId,
+      senderName,
+      preview: trimmedContent,
     });
 
     return messageId;
@@ -336,6 +345,14 @@ export const sendMediaMessage = mutation({
       lastMessageAt: Date.now(),
     });
 
+    // Надсилаємо push-сповіщення про нове фото іншим користувачам
+    await ctx.scheduler.runAfter(0, internal.push.sendMessagePush, {
+      chatRoomId: args.chatRoomId,
+      senderId: userId,
+      senderName,
+      preview: trimmedCaption ? `📷 Фото: ${trimmedCaption}` : "📷 Фото",
+    });
+
     return messageId;
   },
 });
@@ -388,6 +405,14 @@ export const sendAudioMessage = mutation({
     await ctx.db.patch(args.chatRoomId, {
       lastMessage: formatLastMessage({ senderName, audioUrl }),
       lastMessageAt: Date.now(),
+    });
+
+    // Надсилаємо push-сповіщення про голосове повідомлення
+    await ctx.scheduler.runAfter(0, internal.push.sendMessagePush, {
+      chatRoomId: args.chatRoomId,
+      senderId: userId,
+      senderName,
+      preview: "🎤 Голосове повідомлення",
     });
 
     return messageId;
@@ -443,6 +468,14 @@ export const sendVideoNoteMessage = mutation({
     await ctx.db.patch(args.chatRoomId, {
       lastMessage: formatLastMessage({ senderName, videoUrl }),
       lastMessageAt: Date.now(),
+    });
+
+    // Надсилаємо push-сповіщення про відеокружечок
+    await ctx.scheduler.runAfter(0, internal.push.sendMessagePush, {
+      chatRoomId: args.chatRoomId,
+      senderId: userId,
+      senderName,
+      preview: "🎬 Відеокружечок",
     });
 
     return messageId;

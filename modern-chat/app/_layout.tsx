@@ -2,6 +2,8 @@
 import "../global.css";
 
 import InitialLayout from "@/components/InitialLayout";
+import { PushNotificationsProvider } from "@/components/PushNotificationsProvider";
+import { configureNotificationHandler } from "@/lib/notifications";
 import { ConvexAuthProvider } from "@convex-dev/auth/react";
 import { ConvexReactClient } from "convex/react";
 import * as SecureStore from "expo-secure-store";
@@ -11,6 +13,11 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 SplashScreen.preventAutoHideAsync();
+
+// Показ push-сповіщень у відкритому додатку (foreground)
+if (Platform.OS !== "web") {
+  configureNotificationHandler();
+}
 
 const convex = new ConvexReactClient(process.env.EXPO_PUBLIC_CONVEX_URL!, {
   unsavedChangesWarning: false,
@@ -34,7 +41,9 @@ export default function RootLayout() {
               : undefined
           }
         >
-          <InitialLayout />
+          <PushNotificationsProvider>
+            <InitialLayout />
+          </PushNotificationsProvider>
         </ConvexAuthProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

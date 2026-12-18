@@ -11,6 +11,7 @@
 import type * as auth from "../auth.js";
 import type * as http from "../http.js";
 import type * as messages from "../messages.js";
+import type * as push from "../push.js";
 import type * as reactions from "../reactions.js";
 import type * as rooms from "../rooms.js";
 import type * as typing from "../typing.js";
@@ -26,6 +27,7 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   http: typeof http;
   messages: typeof messages;
+  push: typeof push;
   reactions: typeof reactions;
   rooms: typeof rooms;
   typing: typeof typing;

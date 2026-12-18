@@ -24,6 +24,9 @@ export default defineSchema({
     username: v.optional(v.string()), // Унікальний нікнейм користувача (@username)
     bio: v.optional(v.string()), // Статус або короткий опис профілю
     avatarStorageId: v.optional(v.id("_storage")), // ID файлу аватарки в Convex Storage
+
+    // Push-сповіщення: чи дозволено надсилати їх користувачу (за замовчуванням — так)
+    pushNotificationsEnabled: v.optional(v.boolean()),
   })
     .index("email", ["email"])
     .index("phone", ["phone"]),
@@ -74,6 +77,18 @@ export default defineSchema({
   })
     .index("by_message", ["messageId"])
     .index("by_message_and_user", ["messageId", "userId"]),
+
+  // Push-токени пристроїв (Expo Push Token).
+  // Один користувач може мати кілька пристроїв — кожен зі своїм токеном.
+  pushTokens: defineTable({
+    userId: v.id("users"),
+    token: v.string(), // Expo Push Token: ExponentPushToken[...] / ExpoPushToken[...]
+    platform: v.string(), // "ios" | "android"
+    deviceName: v.optional(v.string()), // Назва або модель пристрою для відладки
+    updatedAt: v.number(), // Час останнього оновлення токена
+  })
+    .index("by_user", ["userId"])
+    .index("by_token", ["token"]),
 
   // Індикатори набору тексту ("Користувач друкує...")
   typingIndicators: defineTable({
